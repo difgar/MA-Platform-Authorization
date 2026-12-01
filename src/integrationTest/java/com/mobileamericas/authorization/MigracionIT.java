@@ -302,13 +302,26 @@ public abstract class MigracionIT extends BaseIT {
             "destacados:leer", "destacados:editar",
             "planes:crear", "planes:leer", "planes:editar", "planes:borrar",
             "logros:crear", "logros:leer", "logros:editar", "logros:borrar",
-            "uso:leer");
+            "uso:leer",
+            // V15 (2026-11-27): el motor de agentes de IA.
+            "agentes:leer", "agentes:editar",
+            "conocimiento:crear", "conocimiento:leer", "conocimiento:editar", "conocimiento:borrar");
+
+    private static final List<String> PERMISOS_DE_AGENTES_PARA_CONTENIDOS = List.of(
+            "agentes:leer",
+            "conocimiento:crear", "conocimiento:leer", "conocimiento:editar", "conocimiento:borrar");
+
+    private static final List<String> PERMISOS_DE_AGENTES_PARA_CONFIGURACION = List.of(
+            "agentes:leer", "agentes:editar",
+            "conocimiento:crear", "conocimiento:leer", "conocimiento:editar", "conocimiento:borrar");
 
     private static final List<String> PERMISOS_DE_PORTALES_CONTENIDOS = List.of(
             "portales:leer",
             "contenidos:crear", "contenidos:leer", "contenidos:editar", "contenidos:borrar",
             "destacados:leer", "destacados:editar",
-            "categorias:leer", "temas:leer", "planes:leer", "logros:leer", "uso:leer");
+            "categorias:leer", "temas:leer", "planes:leer", "logros:leer", "uso:leer",
+            "agentes:leer",
+            "conocimiento:crear", "conocimiento:leer", "conocimiento:editar", "conocimiento:borrar");
 
     private static final List<String> PERMISOS_DE_PORTALES_CONFIGURACION = List.of(
             "portales:crear", "portales:leer", "portales:editar",
@@ -316,7 +329,9 @@ public abstract class MigracionIT extends BaseIT {
             "temas:crear", "temas:leer", "temas:editar", "temas:borrar",
             "planes:crear", "planes:leer", "planes:editar", "planes:borrar",
             "logros:crear", "logros:leer", "logros:editar", "logros:borrar",
-            "contenidos:leer", "destacados:leer", "uso:leer");
+            "contenidos:leer", "destacados:leer", "uso:leer",
+            "agentes:leer", "agentes:editar",
+            "conocimiento:crear", "conocimiento:leer", "conocimiento:editar", "conocimiento:borrar");
 
     @Test
     void portales_es_un_cliente_publico_con_sus_uris() {
@@ -339,7 +354,7 @@ public abstract class MigracionIT extends BaseIT {
                          WHERE a.name = 'portales'
                         """).query((rs, n) -> rs.getString("resource") + ":" + rs.getString("verb")).list();
 
-        assertThat(catalogo).hasSize(26).containsExactlyInAnyOrderElementsOf(CATALOGO_DE_PORTALES);
+        assertThat(catalogo).hasSize(32).containsExactlyInAnyOrderElementsOf(CATALOGO_DE_PORTALES);
     }
 
     @Test
@@ -350,6 +365,40 @@ public abstract class MigracionIT extends BaseIT {
 
     @Test
     void permisos_de_portales_configuracion() {
+        assertThat(permisosDelRolEn("portales", "portales_configuracion"))
+                .containsExactlyInAnyOrderElementsOf(PERMISOS_DE_PORTALES_CONFIGURACION);
+    }
+
+    @Test
+    void v15_da_los_permisos_de_agentes_y_conserva_los_anteriores() {
+        // Cada rol lleva exactamente los permisos de agentes que le tocan (V15) ademas de los de V13.
+        var contenidos = permisosDelRolEn("portales", "portales_contenidos");
+        var configuracion = permisosDelRolEn("portales", "portales_configuracion");
+
+        assertThat(contenidos).hasSize(PERMISOS_DE_PORTALES_CONTENIDOS.size())
+                .containsAll(PERMISOS_DE_AGENTES_PARA_CONTENIDOS)
+                .doesNotContain("agentes:editar");
+        assertThat(configuracion).hasSize(PERMISOS_DE_PORTALES_CONFIGURACION.size())
+                .containsAll(PERMISOS_DE_AGENTES_PARA_CONFIGURACION);
+        // Los de V13 siguen ahi: lo que no es de agentes ni de conocimiento no cambio.
+        assertThat(contenidos.stream().filter(p -> !p.startsWith("agentes:") && !p.startsWith("conocimiento:")))
+                .hasSize(12).contains("contenidos:borrar", "destacados:editar", "uso:leer");
+        assertThat(configuracion.stream().filter(p -> !p.startsWith("agentes:") && !p.startsWith("conocimiento:")))
+                .hasSize(22).contains("portales:crear", "logros:borrar", "uso:leer");
+    }
+
+    @Test
+    void v15_es_idempotente_y_reaplicarla_no_cambia_nada() {
+        var permisosAntes = contar("auth_permission");
+        var concesionesAntes = contar("auth_role_permission");
+
+        new ResourceDatabasePopulator(new ClassPathResource("db/migration/V15__permisos_agentes.sql"))
+                .execute(fuente);
+
+        assertThat(contar("auth_permission")).isEqualTo(permisosAntes);
+        assertThat(contar("auth_role_permission")).isEqualTo(concesionesAntes);
+        assertThat(permisosDelRolEn("portales", "portales_contenidos"))
+                .containsExactlyInAnyOrderElementsOf(PERMISOS_DE_PORTALES_CONTENIDOS);
         assertThat(permisosDelRolEn("portales", "portales_configuracion"))
                 .containsExactlyInAnyOrderElementsOf(PERMISOS_DE_PORTALES_CONFIGURACION);
     }
