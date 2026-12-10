@@ -17,7 +17,7 @@
 - Las cadenas de seguridad existentes (`actuatorFilterChain` @Order(0), `authorizationServerFilterChain` @Order(1), `filterChain` @Order(2)) **no se modifican**.
 - Permisos: `usuarios:leer` (lecturas), `usuarios:crear` (alta), `usuarios:editar` (editar y roles). Además, el actor (`sub` del token = correo) tiene que ser un usuario activo con el rol `admin` de la app `admin`, comprobado en la base en cada petición.
 - Correo: `trim` y en minúsculas, con forma de correo, sin restricción de dominio.
-- Códigos de error (`codigo` en el problem+json): `EMAIL_NO_VALIDO` 422, `EMAIL_YA_EXISTE` 409, `USUARIO_NO_ENCONTRADO` 404, `ROL_NO_ASIGNABLE` 422, `NO_PUEDE_DESACTIVARSE` 409, `NO_PUEDE_QUITARSE_ADMIN` 409, `ULTIMO_ADMIN` 409.
+- Códigos de error (`codigo` en el problem+json): `EMAIL_NO_VALIDO` 422, `NOMBRE_NO_VALIDO` 422, `EMAIL_YA_EXISTE` 409, `USUARIO_NO_ENCONTRADO` 404, `ROL_NO_ASIGNABLE` 422, `NO_PUEDE_DESACTIVARSE` 409, `NO_PUEDE_QUITARSE_ADMIN` 409, `ULTIMO_ADMIN` 409.
 - La UI va en español fijo, con el estándar de menús de las tres UIs. Icono del módulo: `ManageAccounts`.
 - Pool del auth: 3 conexiones (sin cambios).
 - Ramas: `feat/gestion-usuarios` desde `origin/develop` en cada repo. PR a `develop`, fusión con squash, y después `develop` → `master`.
@@ -25,7 +25,7 @@
 
 ## Review Focus
 
-1. **Dos administradores guardando a la vez**: una petición quita el rol `admin` a A y otra quita el suyo a B. Debe quedar al menos un admin activo; la segunda recibe `ULTIMO_ADMIN`. → test en la Tarea 3 (dos hilos).
+1. **Dos administradores guardando a la vez**: una petición quita el rol `admin` a A y otra quita el suyo a B. Debe quedar al menos un admin activo; la segunda recibe 403 (ya no es admin) o `ULTIMO_ADMIN`. → test en la Tarea 3 (dos hilos).
 2. **Un correo con mayúsculas o espacios** (`" Ana@Mobile-Americas.com "`) se guarda como `ana@mobile-americas.com`, y un segundo alta con otra capitalización da `EMAIL_YA_EXISTE`. → Tarea 2 (unitario) y Tarea 4 (IT).
 3. **`PUT .../roles` con lista vacía**: quita todos los roles de apps activas y conserva los de apps inactivas. Si el usuario es el actor y tenía `admin · admin`, da `NO_PUEDE_QUITARSE_ADMIN`. → Tarea 2.
 4. **Un id de rol duplicado en `rolIds`** se trata como uno solo, sin 500 por clave duplicada. → Tarea 3.
@@ -90,12 +90,12 @@
       public FichaDeUsuario asignarRoles(String actor, UUID id, Set<UUID> rolIds)
   }
   ```
-  Errores: `ErrorDeGestion` (RuntimeException) con `Codigo codigo()`, donde `Codigo` es `EMAIL_NO_VALIDO, EMAIL_YA_EXISTE, USUARIO_NO_ENCONTRADO, ROL_NO_ASIGNABLE, NO_PUEDE_DESACTIVARSE, NO_PUEDE_QUITARSE_ADMIN, ULTIMO_ADMIN`, más `NoEsAdmin` (RuntimeException aparte, que la web traduce a 403).
+  Errores: `ErrorDeGestion` (RuntimeException) con `Codigo codigo()`, donde `Codigo` es `EMAIL_NO_VALIDO, NOMBRE_NO_VALIDO, EMAIL_YA_EXISTE, USUARIO_NO_ENCONTRADO, ROL_NO_ASIGNABLE, NO_PUEDE_DESACTIVARSE, NO_PUEDE_QUITARSE_ADMIN, ULTIMO_ADMIN`, más `NoEsAdmin` (RuntimeException aparte, que la web traduce a 403).
 
 Reglas (del spec §4.1 y §4.2):
-- Todo método empieza con `exigirAdmin(actor)`: si `!repo.esAdminActivo(actor)`, lanza `NoEsAdmin`. El actor también se normaliza (trim y minúsculas).
-- Las escrituras llaman a `repo.bloquearEscrituras()` **antes** de leer el estado que validan.
-- `crear`: email normalizado; regex `^[^@\s]+@[^@\s]+\.[^@\s]+$`, si no, `EMAIL_NO_VALIDO`; si `existeEmail`, `EMAIL_YA_EXISTE`. El nombre se recorta, vacío pasa a `null` y el máximo es 255 (si no, `EMAIL_NO_VALIDO` no; usar una validación de nombre en la web con 422, ver Tarea 4). El usuario se crea **activo y sin roles**.
+- Las lecturas empiezan con `exigirAdmin(actor)`: si `!repo.esAdminActivo(actor)`, lanza `NoEsAdmin`. El actor también se normaliza (trim y minúsculas).
+- Las escrituras empiezan con `repo.bloquearEscrituras()` y **después** llaman a `exigirAdmin(actor)` y leen el estado que validan. Así un admin degradado por una escritura concurrente ya no pasa.
+- `crear`: email normalizado; regex `^[^@\s]+@[^@\s]+\.[^@\s]+$`, si no, `EMAIL_NO_VALIDO`; si `existeEmail`, `EMAIL_YA_EXISTE`. El nombre se recorta, vacío pasa a `null`, y uno de más de 255 caracteres da `NOMBRE_NO_VALIDO`. El usuario se crea **activo y sin roles**.
 - `editar`: si `activo == false` y el usuario es el actor, `NO_PUEDE_DESACTIVARSE`. Si desactivarlo deja `contarAdminsActivos()` en 0, `ULTIMO_ADMIN`.
 - `asignarRoles`: un id fuera de `rolesAsignables()` da `ROL_NO_ASIGNABLE`. Si el usuario es el actor y el conjunto quita `rolAdminDelAdmin`, `NO_PUEDE_QUITARSE_ADMIN`. Si el resultado deja 0 admins activos, `ULTIMO_ADMIN`.
 - Cada escritura llama a `auditar` con el antes y el después (en `crear`, el antes es `null`).
@@ -109,7 +109,7 @@ Reglas (del spec §4.1 y §4.2):
   `crear_deja_el_usuario_activo_sin_roles_y_audita_crear`,
   `no_puede_desactivarse_a_si_mismo`,
   `no_puede_quitarse_su_rol_admin`,
-  `no_se_puede_desactivar_al_ultimo_admin` (con un segundo admin `b@x.com` como actor, desactivar a `admin@x.com` cuando es el único… monta el caso: el actor es admin, el objetivo es el otro admin, y tras desactivarlo quedaría 1 → OK; con `contarAdminsActivos` falso en 1, ULTIMO_ADMIN),
+  `desactivar_a_otro_admin_esta_permitido_si_queda_alguno` (con `b@x.com` también admin, el actor `admin@x.com` lo desactiva → OK), `ultimo_admin_si_el_recuento_quedaria_en_cero` (el falso permite forzar el recuento de admins activos a 1; desactivar a ese admin → `ULTIMO_ADMIN`), `crear_rechaza_nombre_de_mas_de_255`, `exigir_admin_se_comprueba_despues_del_bloqueo` (en las escrituras, `bloquearEscrituras` va antes que `esAdminActivo`),
   `asignar_roles_rechaza_un_rol_de_app_inactiva`,
   `asignar_roles_vacio_conserva_los_de_apps_inactivas`,
   `asignar_roles_audita_antes_y_despues`,
@@ -118,8 +118,6 @@ Reglas (del spec §4.1 y §4.2):
 - [ ] **Step 3:** implementar los records, el puerto y `GestionDeUsuarios`.
 - [ ] **Step 4:** el mismo comando → PASS. Si existe un test de arquitectura que vigile los imports de Spring en `application/`, comprobar que pasa con `./gradlew test`.
 - [ ] **Step 5:** commit `feat(usuarios): reglas de la gestión de usuarios (sin Spring)`.
-
-> El nombre: un nombre de más de 255 caracteres es un 422 con pointer `/nombre` y código `NOMBRE_NO_VALIDO`. Se añade `NOMBRE_NO_VALIDO` al enum `Codigo` (422) y un test `crear_rechaza_nombre_de_mas_de_255`.
 
 ### Task 3: Adaptador JDBC `AdministracionDeUsuariosJdbc`
 
@@ -145,7 +143,7 @@ Decisiones:
   `sustituir_conserva_roles_de_apps_inactivas`,
   `contar_admins_activos_ignora_inactivos`,
   `auditar_escribe_una_fila_con_payload_json`,
-  `dos_escrituras_concurrentes_no_dejan_cero_admins`. Este último usa `TransactionTemplate` y dos hilos con `CountDownLatch`; usa el bean `GestionDeUsuarios` real, con dos admins activos que se quitan el rol el uno al otro. Uno termina bien y el otro con `ULTIMO_ADMIN`, y al final `contarAdminsActivos() == 1`.
+  `dos_escrituras_concurrentes_no_dejan_cero_admins`. Este último usa `TransactionTemplate` y dos hilos con `CountDownLatch`; usa el bean `GestionDeUsuarios` real, con dos admins activos que se quitan el rol el uno al otro. Uno termina bien y el otro falla con `NoEsAdmin` (ya no es admin cuando le toca el bloqueo) o con `ULTIMO_ADMIN`. Al final, `contarAdminsActivos() == 1`.
 - [ ] **Step 2:** `./gradlew integrationTest --tests '*AdministracionDeUsuarios*'` → FAIL.
 - [ ] **Step 3:** implementar el adaptador y `UsuariosConfig`.
 - [ ] **Step 4:** el mismo comando → PASS en las dos bases.
