@@ -94,14 +94,56 @@ public abstract class UsuariosApiIT extends BaseOauthIT {
         assertThat(api("GET", "/usuarios", token, null, null).statusCode()).isEqualTo(403);
     }
 
+    /**
+     * Solo cubre @PreAuthorize: admin_user no trae usuarios:* en el token, y la base
+     * no interviene. La regla del rol admin·admin en la base va en las pruebas de abajo.
+     */
     @Test
-    void admin_user_403() {
+    void admin_user_sin_permisos_en_el_token_403() {
         var email = "solo-admin-user-" + UUID.randomUUID() + "@x.com";
         var id = insertarUsuario(email);
         asignarRol(id, rolId("admin", "admin_user"));
 
         assertThat(api("GET", "/usuarios", tokenPara(email, "admin"), null, null).statusCode())
                 .isEqualTo(403);
+    }
+
+    @Test
+    void permiso_del_token_se_exige_aunque_la_base_diga_admin() {
+        var email = "luego-admin-" + UUID.randomUUID() + "@x.com";
+        var id = insertarUsuario(email);
+        asignarRol(id, rolId("admin", "admin_user"));
+        var token = tokenPara(email, "admin");
+        assertThat(decodificar(token).get("permissions"))
+                .as("control: el token no trae usuarios:leer")
+                .asInstanceOf(org.assertj.core.api.InstanceOfAssertFactories.LIST)
+                .doesNotContain("usuarios:leer");
+
+        // Ahora la base lo hace admin·admin, pero el token viejo sigue sin el permiso.
+        asignarRol(id, ROL_ADMIN_ADMIN);
+        try {
+            assertThat(api("GET", "/usuarios", token, null, null).statusCode()).isEqualTo(403);
+            assertThat(api("GET", "/usuarios", tokenPara(email, "admin"), null, null).statusCode())
+                    .as("control: con un token nuevo (con permisos) sí entra").isEqualTo(200);
+        } finally {
+            quitarRol(id, ROL_ADMIN_ADMIN);
+        }
+    }
+
+    @Test
+    void admin_desactivado_en_la_base_con_token_vigente_403() {
+        var email = "admin-a-desactivar-" + UUID.randomUUID() + "@x.com";
+        var id = insertarUsuario(email);
+        asignarRol(id, ROL_ADMIN_ADMIN);
+        var token = tokenPara(email, "admin");
+        assertThat(api("GET", "/usuarios", token, null, null).statusCode()).as("control").isEqualTo(200);
+
+        jdbc.sql("UPDATE auth_user SET active = FALSE WHERE id = :id").param("id", id).update();
+        try {
+            assertThat(api("GET", "/usuarios", token, null, null).statusCode()).isEqualTo(403);
+        } finally {
+            jdbc.sql("UPDATE auth_user SET active = TRUE WHERE id = :id").param("id", id).update();
+        }
     }
 
     @Test

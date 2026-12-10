@@ -73,6 +73,15 @@ class GestionDeUsuariosTest {
     }
 
     @Test
+    void crear_rechaza_email_de_mas_de_320() {
+        var largo = "a".repeat(320 - "@x.com".length() + 1) + "@x.com"; // 321
+        var justo = "a".repeat(320 - "@x.com".length()) + "@x.com";    // 320
+        assertThat(codigoDe(() -> servicio.crear("admin@x.com", largo, "Ana")))
+                .isEqualTo(Codigo.EMAIL_NO_VALIDO);
+        assertThat(servicio.crear("admin@x.com", justo, "Ana").email()).hasSize(320);
+    }
+
+    @Test
     void crear_rechaza_email_existente_con_otra_capitalizacion() {
         assertThat(codigoDe(() -> servicio.crear("admin@x.com", "OTRO@x.com", "Otro")))
                 .isEqualTo(Codigo.EMAIL_YA_EXISTE);

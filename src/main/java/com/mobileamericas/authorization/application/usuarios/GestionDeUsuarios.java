@@ -17,6 +17,7 @@ public final class GestionDeUsuarios {
 
     private static final Pattern EMAIL = Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
     private static final int MAX_NOMBRE = 255;
+    private static final int MAX_EMAIL = 320; // auth_user.email VARCHAR(320)
 
     private final AdministracionDeUsuarios repo;
     private final Clock reloj;
@@ -41,7 +42,7 @@ public final class GestionDeUsuarios {
     public FichaDeUsuario crear(String actor, String email, String nombre) {
         var quien = iniciarEscritura(actor);
         var correo = normalizar(email);
-        if (!EMAIL.matcher(correo).matches()) throw new ErrorDeGestion(Codigo.EMAIL_NO_VALIDO);
+        if (correo.length() > MAX_EMAIL || !EMAIL.matcher(correo).matches()) throw new ErrorDeGestion(Codigo.EMAIL_NO_VALIDO);
         var nombreLimpio = limpiarNombre(nombre);
         if (repo.existeEmail(correo)) throw new ErrorDeGestion(Codigo.EMAIL_YA_EXISTE);
 
