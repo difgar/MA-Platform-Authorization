@@ -115,6 +115,17 @@ class GestionDeUsuariosTest {
     }
 
     @Test
+    void la_autoproteccion_ignora_mayusculas_del_actor_y_de_la_fila() {
+        repo.usuarios.get(ID_ADMIN).email = "Admin@X.com";
+        repo.sembrar(UUID.randomUUID(), "b@x.com", true, ROL_ADMIN);
+
+        assertThat(codigoDe(() -> servicio.editar("Admin@x.com", ID_ADMIN, Optional.empty(), Optional.of(false))))
+                .isEqualTo(Codigo.NO_PUEDE_DESACTIVARSE);
+        assertThat(codigoDe(() -> servicio.asignarRoles("Admin@x.com", ID_ADMIN, Set.of(ROL_OPERADOR))))
+                .isEqualTo(Codigo.NO_PUEDE_QUITARSE_ADMIN);
+    }
+
+    @Test
     void desactivar_a_otro_admin_esta_permitido_si_queda_alguno() {
         var b = UUID.randomUUID();
         repo.sembrar(b, "b@x.com", true, ROL_ADMIN);
@@ -242,7 +253,7 @@ class GestionDeUsuariosTest {
         @Override public boolean esAdminActivo(String email) {
             llamadas.add("esAdminActivo");
             return usuarios.values().stream()
-                    .anyMatch(u -> u.email.equals(email) && u.activo && u.roles.contains(ROL_ADMIN));
+                    .anyMatch(u -> u.email.equalsIgnoreCase(email) && u.activo && u.roles.contains(ROL_ADMIN));
         }
 
         @Override public List<FichaDeUsuario> listar() {
@@ -284,7 +295,7 @@ class GestionDeUsuariosTest {
 
         @Override public void sustituirRolesDeAppsActivas(UUID id, Set<UUID> rolIds) {
             var u = usuarios.get(id);
-            u.roles.removeIf(r -> r != ROL_VIEJO);
+            u.roles.removeIf(r -> !ROL_VIEJO.equals(r));
             u.roles.addAll(rolIds);
         }
 

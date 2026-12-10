@@ -61,7 +61,7 @@ public final class GestionDeUsuarios {
         var nuevoNombre = nombre.isPresent() ? limpiarNombre(nombre.get()) : antes.nombre();
         var nuevoActivo = activo.orElse(antes.activo());
         if (!nuevoActivo && antes.activo()) {
-            if (antes.email().equals(quien)) throw new ErrorDeGestion(Codigo.NO_PUEDE_DESACTIVARSE);
+            if (antes.email().equalsIgnoreCase(quien)) throw new ErrorDeGestion(Codigo.NO_PUEDE_DESACTIVARSE);
             if (esAdmin(antes)) exigirQueQuedeAdmin();
         }
 
@@ -80,7 +80,7 @@ public final class GestionDeUsuarios {
 
         var quitaAdmin = esAdmin(antes) && !rolIds.contains(repo.rolAdminDelAdmin());
         if (quitaAdmin) {
-            if (antes.email().equals(quien)) throw new ErrorDeGestion(Codigo.NO_PUEDE_QUITARSE_ADMIN);
+            if (antes.email().equalsIgnoreCase(quien)) throw new ErrorDeGestion(Codigo.NO_PUEDE_QUITARSE_ADMIN);
             if (antes.activo()) exigirQueQuedeAdmin();
         }
 
