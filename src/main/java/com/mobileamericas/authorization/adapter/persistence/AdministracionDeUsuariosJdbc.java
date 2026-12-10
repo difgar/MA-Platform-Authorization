@@ -12,8 +12,10 @@ import tools.jackson.databind.ObjectMapper;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -40,6 +42,7 @@ public class AdministracionDeUsuariosJdbc implements AdministracionDeUsuarios {
         this.json = json;
     }
 
+    /** Debe ser la primera lectura de la transacción: en MySQL REPEATABLE READ la instantánea la toma la primera lectura consistente. */
     @Override
     public void bloquearEscrituras() {
         jdbc.sql("SELECT r.id FROM auth_role r JOIN auth_app a ON a.id = r.app_id "
@@ -55,7 +58,7 @@ public class AdministracionDeUsuariosJdbc implements AdministracionDeUsuarios {
 
     @Override
     public List<FichaDeUsuario> listar() {
-        var roles = new java.util.HashMap<String, List<RolAsignado>>();
+        var roles = new HashMap<String, List<RolAsignado>>();
         jdbc.sql("SELECT ur.user_id, r.id, a.name, r.name FROM auth_user_role ur "
                 + "JOIN auth_role r ON r.id = ur.role_id JOIN auth_app a ON a.id = r.app_id "
                 + "ORDER BY a.name, r.name")
@@ -71,7 +74,7 @@ public class AdministracionDeUsuariosJdbc implements AdministracionDeUsuarios {
 
     @Override
     public Optional<FichaDeUsuario> buscar(UUID id) {
-        var roles = new java.util.HashMap<String, List<RolAsignado>>();
+        var roles = new HashMap<String, List<RolAsignado>>();
         jdbc.sql("SELECT ur.user_id, r.id, a.name, r.name FROM auth_user_role ur "
                 + "JOIN auth_role r ON r.id = ur.role_id JOIN auth_app a ON a.id = r.app_id "
                 + "WHERE ur.user_id = ? ORDER BY a.name, r.name")
@@ -88,7 +91,7 @@ public class AdministracionDeUsuariosJdbc implements AdministracionDeUsuarios {
     }
 
     private static FichaDeUsuario ficha(String id, String email, String nombre, boolean activo, Timestamp creado,
-                                        Timestamp actualizado, java.util.Map<String, List<RolAsignado>> roles) {
+                                        Timestamp actualizado, Map<String, List<RolAsignado>> roles) {
         return new FichaDeUsuario(UUID.fromString(id), email, nombre, activo, creado.toInstant(),
                 actualizado.toInstant(), List.copyOf(roles.getOrDefault(id, List.of())));
     }

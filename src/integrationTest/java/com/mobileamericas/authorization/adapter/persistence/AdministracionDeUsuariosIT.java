@@ -7,6 +7,7 @@ import com.mobileamericas.authorization.application.usuarios.ErrorDeGestion;
 import com.mobileamericas.authorization.application.usuarios.GestionDeUsuarios;
 import com.mobileamericas.authorization.application.usuarios.NoEsAdmin;
 import com.mobileamericas.authorization.application.usuarios.RolAsignable;
+import org.assertj.core.groups.Tuple;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -20,6 +21,7 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -32,7 +34,6 @@ public abstract class AdministracionDeUsuariosIT extends BaseIT {
     @Autowired TransactionTemplate tx;
 
     private final List<UUID> usuariosCreados = new ArrayList<>();
-    private final List<String> auditoriasCreadas = new ArrayList<>();
     private boolean fgfDesactivada;
     private boolean adminDeUsuario1Quitado;
 
@@ -48,14 +49,10 @@ public abstract class AdministracionDeUsuariosIT extends BaseIT {
             jdbc.sql("DELETE FROM auth_user_role WHERE user_id = ?").param(id.toString()).update();
             jdbc.sql("DELETE FROM auth_user WHERE id = ?").param(id.toString()).update();
         }
-        for (var id : auditoriasCreadas) {
-            jdbc.sql("DELETE FROM auth_audit WHERE id = ?").param(id).update();
-        }
         jdbc.sql("DELETE FROM auth_audit WHERE entity = 'usuario'").update();
         fgfDesactivada = false;
         adminDeUsuario1Quitado = false;
         usuariosCreados.clear();
-        auditoriasCreadas.clear();
     }
 
     private UUID usuarioNuevo(String email) {
@@ -79,8 +76,8 @@ public abstract class AdministracionDeUsuariosIT extends BaseIT {
         assertThat(u1.activo()).isTrue();
         assertThat(u1.roles()).extracting("app", "rol")
                 .containsExactlyInAnyOrder(
-                        org.assertj.core.groups.Tuple.tuple("admin", "admin"),
-                        org.assertj.core.groups.Tuple.tuple("fgf", "user"));
+                        Tuple.tuple("admin", "admin"),
+                        Tuple.tuple("fgf", "user"));
         assertThat(repo.buscar(u1.id())).isPresent();
         assertThat(repo.buscar(UUID.randomUUID())).isEmpty();
         assertThat(repo.existeEmail("USUARIO1@Pendiente.Local")).isTrue();
@@ -169,33 +166,58 @@ public abstract class AdministracionDeUsuariosIT extends BaseIT {
         repo.sustituirRolesDeAppsActivas(b, Set.of(repo.rolAdminDelAdmin()));
         assertThat(repo.contarAdminsActivos()).isEqualTo(2);
 
-        var salida = new CountDownLatch(1);
+        var aTieneElBloqueo = new CountDownLatch(1);
+        var soltarA = new CountDownLatch(1);
         var pool = Executors.newFixedThreadPool(2);
         try {
-            Future<Throwable> f1 = pool.submit(() -> quitarAdmin(salida, "a@concurrente.local", b));
-            Future<Throwable> f2 = pool.submit(() -> quitarAdmin(salida, "b@concurrente.local", a));
-            salida.countDown();
-            var r = java.util.Arrays.asList(f1.get(), f2.get());
+            // A toma el bloqueo y lo retiene hasta que se lo digamos.
+            Future<Throwable> fa = pool.submit(() -> {
+                try {
+                    tx.executeWithoutResult(s -> {
+                        repo.bloquearEscrituras();
+                        aTieneElBloqueo.countDown();
+                        esperar(soltarA);
+                        gestion.asignarRoles("a@concurrente.local", b, Set.of());
+                    });
+                    return null;
+                } catch (RuntimeException e) {
+                    return e;
+                }
+            });
+            assertThat(aTieneElBloqueo.await(10, TimeUnit.SECONDS)).isTrue();
 
-            assertThat(r.stream().filter(t -> t == null)).hasSize(1);
-            var fallo = r.stream().filter(t -> t != null).findFirst().orElseThrow();
-            assertThat(fallo).satisfiesAnyOf(
+            // B llega con A dentro: debe quedarse esperando el bloqueo.
+            Future<Throwable> fb = pool.submit(() -> {
+                try {
+                    tx.executeWithoutResult(s -> gestion.asignarRoles("b@concurrente.local", a, Set.of()));
+                    return null;
+                } catch (RuntimeException e) {
+                    return e;
+                }
+            });
+            Thread.sleep(500);
+            assertThat(fb.isDone()).as("B debe seguir bloqueada mientras A retiene el bloqueo").isFalse();
+
+            soltarA.countDown();
+            assertThat(fa.get(10, TimeUnit.SECONDS)).isNull();
+            var fallo = fb.get(10, TimeUnit.SECONDS);
+
+            assertThat(fallo).isNotNull().satisfiesAnyOf(
                     t -> assertThat(t).isInstanceOf(NoEsAdmin.class),
                     t -> assertThat(t).isInstanceOfSatisfying(ErrorDeGestion.class,
                             e -> assertThat(e.codigo()).isEqualTo(ErrorDeGestion.Codigo.ULTIMO_ADMIN)));
             assertThat(repo.contarAdminsActivos()).isEqualTo(1);
         } finally {
+            soltarA.countDown();
             pool.shutdownNow();
         }
     }
 
-    private Throwable quitarAdmin(CountDownLatch salida, String actor, UUID objetivo) throws InterruptedException {
-        salida.await();
+    private static void esperar(CountDownLatch latch) {
         try {
-            tx.executeWithoutResult(s -> gestion.asignarRoles(actor, objetivo, Set.of()));
-            return null;
-        } catch (RuntimeException e) {
-            return e;
+            latch.await(10, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 }
