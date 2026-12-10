@@ -3,38 +3,21 @@ package com.mobileamericas.authorization.oauth;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
-import org.springframework.security.oauth2.core.OAuth2TokenValidator;
-import org.springframework.security.oauth2.jwt.Jwt;
-import org.springframework.security.oauth2.jwt.JwtClaimNames;
-import org.springframework.security.oauth2.jwt.JwtClaimValidator;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtValidationException;
-import org.springframework.security.oauth2.jwt.JwtValidators;
-import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import tools.jackson.core.type.TypeReference;
-import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.URI;
-import java.net.URLDecoder;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Base64;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.stream.Collectors;
 
-import static java.nio.charset.StandardCharsets.US_ASCII;
-import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatNoException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -53,9 +36,6 @@ import static org.assertj.core.api.InstanceOfAssertFactories.LIST;
  * que el token existe.
  */
 public abstract class FlujoCompletoIT extends BaseOauthIT {
-
-    private static final SecureRandom ALEATORIO = new SecureRandom();
-    private static final ObjectMapper JSON = new ObjectMapper();
 
     @Test
     void del_login_al_token_con_pkce() {
@@ -336,153 +316,6 @@ public abstract class FlujoCompletoIT extends BaseOauthIT {
                 .update();
     }
 
-    // --- PKCE ------------------------------------------------------------
-
-    /**
-     * 32 bytes de entropía en base64url sin relleno, es decir 43 caracteres:
-     * el MÍNIMO que admite el RFC 7636 (43-128), no el máximo. El generador
-     * de Spring usa 96 bytes / 128 caracteres; lo que comparten es el
-     * formato, no la longitud, y 43 caracteres aleatorios bastan de sobra
-     * para lo que esta prueba comprueba.
-     *
-     * Uno por prueba, no una constante compartida: dos canjes con el mismo
-     * verifier no distinguirían "el reto se comprobó" de "el reto da igual".
-     */
-    protected static String generarVerifier() {
-        var bytes = new byte[32];
-        ALEATORIO.nextBytes(bytes);
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-    }
-
-    /** El reto S256 del verifier, que es el único método que acepta el registro. */
-    protected static String retoDe(String verifier) {
-        try {
-            var resumen = MessageDigest.getInstance("SHA-256").digest(verifier.getBytes(US_ASCII));
-            return Base64.getUrlEncoder().withoutPadding().encodeToString(resumen);
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("esta JVM no tiene SHA-256", e);
-        }
-    }
-
-    // --- Código y canje --------------------------------------------------
-
-    /**
-     * El 'code' de la Location con la que /oauth2/authorize devuelve al
-     * cliente. Falla con la Location entera dentro del mensaje si no lo trae:
-     * ahí es donde viaja el 'error' de OAuth que explica por qué no hay código.
-     */
-    protected String extraerCodigo(ResponseEntity<String> autorizacion) {
-        var location = autorizacion.getHeaders().getLocation();
-        if (location == null) {
-            throw new IllegalStateException("la autorización no redirigió a ningún sitio (HTTP "
-                    + autorizacion.getStatusCode() + "): " + autorizacion.getBody());
-        }
-        var code = parametros(location.getRawQuery()).get("code");
-        if (code == null) {
-            throw new IllegalStateException("la autorización no emitió código: " + location);
-        }
-        return code;
-    }
-
-    /** Canjea el código y devuelve la respuesta del endpoint de token. */
-    protected Map<String, String> canjear(String code, String verifier, String clientId) {
-        var respuesta = pedirToken(code, verifier, clientId);
-        if (respuesta.statusCode() != 200) {
-            throw new IllegalStateException("el canje falló (HTTP " + respuesta.statusCode()
-                    + "): " + respuesta.body());
-        }
-        return leerJson(respuesta.body());
-    }
-
-    /**
-     * Igual, pero para el canje que NO debe emitir nada: devuelve el cuerpo
-     * del error. Si el endpoint responde 200, revienta aquí en vez de dejar
-     * que la aserción falle por "no contiene la clave error", que no diría que
-     * lo que pasó es que se emitió un token.
-     */
-    protected Map<String, String> canjearEsperandoError(String code, String verifier, String clientId) {
-        var respuesta = pedirToken(code, verifier, clientId);
-        if (respuesta.statusCode() == 200) {
-            throw new IllegalStateException("el canje SÍ emitió token cuando no debía: "
-                    + respuesta.body());
-        }
-        return leerJson(respuesta.body());
-    }
-
-    /**
-     * El access token de un usuario para una app, recorriendo el flujo entero
-     * desde el login.
-     */
-    protected String tokenPara(String email, String clientId) {
-        return tokensDe(iniciarSesionCon(email), clientId).get("access_token");
-    }
-
-    /** Los tokens que se lleva la sesión que trae la cookie, para esa app. */
-    private Map<String, String> tokensDe(String cookie, String clientId) {
-        var verifier = generarVerifier();
-        var code = extraerCodigo(pedirAutorizacion(cookie, clientId, retoDe(verifier)));
-        return canjear(code, verifier, clientId);
-    }
-
-    /**
-     * POST /oauth2/token sin credenciales de cliente: todos los clientes de
-     * auth_app son públicos (SPAs), y lo que prueba que quien canjea es quien
-     * pidió el código es el code_verifier, no un secreto.
-     */
-    private HttpResponse<String> pedirToken(String code, String verifier, String clientId) {
-        return postFormulario(urlBase() + "/oauth2/token", Map.of(
-                "grant_type", "authorization_code",
-                "code", code,
-                "redirect_uri", redirectUriDe(clientId),
-                "client_id", clientId,
-                "code_verifier", verifier));
-    }
-
-    // --- Decodificación --------------------------------------------------
-
-    /**
-     * Los claims de un JWT emitido por el servicio, verificando firma, emisor
-     * y vigencia pero SIN mirar la audiencia: quien decodifica aquí es la
-     * prueba que quiere leer lo que hay dentro, no el resource server de una
-     * aplicación concreta. Ese es {@link #decoderQueExige(String)}.
-     */
-    protected Map<String, Object> decodificar(String token) {
-        return decoderQue(null).decode(token).getClaims();
-    }
-
-    /**
-     * El decodificador de un resource server que sólo acepta tokens suyos,
-     * construido como lo construye Spring Boot a partir de
-     * {@code spring.security.oauth2.resourceserver.jwt.audiences}: los
-     * validadores por defecto del emisor MÁS un JwtClaimValidator sobre 'aud'.
-     *
-     * Reconstruirlo aquí, y no dar por bueno un NimbusJwtDecoder pelado, es la
-     * diferencia entre probar el aislamiento entre aplicaciones y probar que
-     * la firma es válida: un decodificador sin el validador de audiencia
-     * acepta el token de CUALQUIER app de este emisor.
-     */
-    protected JwtDecoder decoderQueExige(String clientId) {
-        return decoderQue(new JwtClaimValidator<List<String>>(
-                JwtClaimNames.AUD, audiencia -> audiencia != null && audiencia.contains(clientId)));
-    }
-
-    /**
-     * Las dos claves que necesita un consumidor -jwks_uri e issuer- salen del
-     * documento de descubrimiento, no de una constante: es de ahí de donde las
-     * saca un consumidor real, y así la prueba no fija por su cuenta un emisor
-     * que el framework deriva de la petición.
-     */
-    private JwtDecoder decoderQue(OAuth2TokenValidator<Jwt> ademasDeLoHabitual) {
-        var metadatos = descubrimiento();
-        var porDefecto = JwtValidators.createDefaultWithIssuer((String) metadatos.get("issuer"));
-
-        var decoder = NimbusJwtDecoder.withJwkSetUri((String) metadatos.get("jwks_uri")).build();
-        decoder.setJwtValidator(ademasDeLoHabitual == null
-                ? porDefecto
-                : new DelegatingOAuth2TokenValidator<>(porDefecto, ademasDeLoHabitual));
-        return decoder;
-    }
-
     // --- Logout ----------------------------------------------------------
 
     /**
@@ -528,64 +361,4 @@ public abstract class FlujoCompletoIT extends BaseOauthIT {
         return registradas.iterator().next();
     }
 
-    // --- Auxiliares HTTP y JSON ------------------------------------------
-
-    /** El documento de descubrimiento ya parseado. */
-    private Map<String, Object> descubrimiento() {
-        var respuesta = get(urlBase() + "/.well-known/openid-configuration", null);
-        if (respuesta.statusCode() != 200) {
-            throw new IllegalStateException("el documento de descubrimiento no se sirve (HTTP "
-                    + respuesta.statusCode() + "): " + respuesta.body());
-        }
-        return JSON.readValue(respuesta.body(), new TypeReference<Map<String, Object>>() {});
-    }
-
-    /**
-     * POST de formulario con el mismo cliente HTTP que el resto de la suite
-     * (el que no sigue redirecciones), y Accept: application/json porque quien
-     * canjea un código es código, no un navegador.
-     */
-    private HttpResponse<String> postFormulario(String url, Map<String, String> campos) {
-        var cuerpo = campos.entrySet().stream()
-                .map(campo -> codificar(campo.getKey()) + "=" + codificar(campo.getValue()))
-                .collect(Collectors.joining("&"));
-        var peticion = HttpRequest.newBuilder(URI.create(url))
-                .header("Content-Type", "application/x-www-form-urlencoded")
-                .header("Accept", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(cuerpo, UTF_8))
-                .build();
-        try {
-            return CLIENTE.send(peticion, HttpResponse.BodyHandlers.ofString());
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("interrumpido pidiendo " + url, e);
-        }
-    }
-
-    /**
-     * La respuesta del endpoint de token como mapa de cadenas: 'expires_in' es
-     * un número en el JSON y Jackson lo convierte, lo que evita tener que
-     * castear en cada aserción el único campo que no se mira.
-     */
-    private static Map<String, String> leerJson(String cuerpo) {
-        return JSON.readValue(cuerpo, new TypeReference<Map<String, String>>() {});
-    }
-
-    /** Los parámetros de una query string, ya decodificados. */
-    private static Map<String, String> parametros(String consulta) {
-        var parametros = new LinkedHashMap<String, String>();
-        if (consulta == null || consulta.isBlank()) {
-            return parametros;
-        }
-        for (var par : consulta.split("&")) {
-            var igual = par.indexOf('=');
-            if (igual > 0) {
-                parametros.put(URLDecoder.decode(par.substring(0, igual), UTF_8),
-                        URLDecoder.decode(par.substring(igual + 1), UTF_8));
-            }
-        }
-        return parametros;
-    }
 }
