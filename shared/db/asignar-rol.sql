@@ -1,3 +1,5 @@
+-- Desde 2026-12, preferir el módulo Usuarios del admin; este script queda para emergencias.
+--
 -- Da a una persona un rol de una app (por defecto `admin`: configurador, soporte...; con
 -- `-v app=portales`, los de portales). Idempotente: si ya lo
 -- tiene no hace nada. La persona tiene que existir y estar activa (haber entrado al menos una vez
