@@ -66,9 +66,9 @@ public class AdministracionDeUsuariosJdbc implements AdministracionDeUsuarios {
                     roles.computeIfAbsent(rs.getString(1), k -> new ArrayList<>())
                             .add(new RolAsignado(UUID.fromString(rs.getString(2)), rs.getString(3), rs.getString(4)));
                 });
-        return jdbc.sql("SELECT id, email, full_name, active, created_at, updated_at FROM auth_user ORDER BY email")
+        return jdbc.sql("SELECT id, email, full_name, active, created_at, updated_at, last_login_at FROM auth_user ORDER BY email")
                 .query((rs, n) -> ficha(rs.getString(1), rs.getString(2), rs.getString(3), rs.getBoolean(4),
-                        rs.getTimestamp(5), rs.getTimestamp(6), roles))
+                        rs.getTimestamp(5), rs.getTimestamp(6), rs.getTimestamp(7), roles))
                 .list();
     }
 
@@ -83,17 +83,18 @@ public class AdministracionDeUsuariosJdbc implements AdministracionDeUsuarios {
                     roles.computeIfAbsent(rs.getString(1), k -> new ArrayList<>())
                             .add(new RolAsignado(UUID.fromString(rs.getString(2)), rs.getString(3), rs.getString(4)));
                 });
-        return jdbc.sql("SELECT id, email, full_name, active, created_at, updated_at FROM auth_user WHERE id = ?")
+        return jdbc.sql("SELECT id, email, full_name, active, created_at, updated_at, last_login_at FROM auth_user WHERE id = ?")
                 .param(id.toString())
                 .query((rs, n) -> ficha(rs.getString(1), rs.getString(2), rs.getString(3), rs.getBoolean(4),
-                        rs.getTimestamp(5), rs.getTimestamp(6), roles))
+                        rs.getTimestamp(5), rs.getTimestamp(6), rs.getTimestamp(7), roles))
                 .optional();
     }
 
     private static FichaDeUsuario ficha(String id, String email, String nombre, boolean activo, Timestamp creado,
-                                        Timestamp actualizado, Map<String, List<RolAsignado>> roles) {
+                                        Timestamp actualizado, Timestamp ultimoLogin,
+                                        Map<String, List<RolAsignado>> roles) {
         return new FichaDeUsuario(UUID.fromString(id), email, nombre, activo, creado.toInstant(),
-                actualizado.toInstant(), List.copyOf(roles.getOrDefault(id, List.of())));
+                actualizado.toInstant(), ultimoLogin == null ? null : ultimoLogin.toInstant(), List.copyOf(roles.getOrDefault(id, List.of())));
     }
 
     @Override

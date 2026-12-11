@@ -170,7 +170,7 @@ public abstract class UsuariosApiIT extends BaseOauthIT {
         var usuarios = JSON.readValue(respuesta.body(), new TypeReference<List<Map<String, Object>>>() {});
         var u1 = usuarios.stream().filter(u -> USUARIO1.equals(u.get("email"))).findFirst().orElseThrow();
         var u2 = usuarios.stream().filter(u -> USUARIO2.equals(u.get("email"))).findFirst().orElseThrow();
-        assertThat(u1).containsKeys("id", "nombre", "activo", "creado", "actualizado", "roles")
+        assertThat(u1).containsKeys("id", "nombre", "activo", "creado", "actualizado", "ultimoLogin", "roles")
                 .containsEntry("id", ID_USUARIO1).containsEntry("activo", true);
         assertThat(rolesDe(u1)).contains(Map.of("app", "admin", "rol", "admin"), Map.of("app", "fgf", "rol", "user"));
         assertThat(rolesDe(u2)).contains(Map.of("app", "admin", "rol", "analyst"), Map.of("app", "fgf", "rol", "admin"));

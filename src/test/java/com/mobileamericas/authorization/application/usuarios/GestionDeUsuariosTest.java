@@ -254,7 +254,7 @@ class GestionDeUsuariosTest {
         private FichaDeUsuario ficha(U u) {
             var roles = u.roles.stream().map(CATALOGO::get)
                     .sorted(Comparator.comparing(RolAsignado::app).thenComparing(RolAsignado::rol)).toList();
-            return new FichaDeUsuario(u.id, u.email, u.nombre, u.activo, AHORA, AHORA, roles);
+            return new FichaDeUsuario(u.id, u.email, u.nombre, u.activo, AHORA, AHORA, null, roles);
         }
 
         @Override public void bloquearEscrituras() { llamadas.add("bloquearEscrituras"); }

@@ -264,6 +264,33 @@ public abstract class LoginIT extends BaseOauthIT {
         assertThat(sesionesDe("inactivo@pendiente.local")).isEqualTo(sesionesSuyasAntes);
     }
 
+    /** Lo que enseña la columna «Último login» de la gestión de usuarios. */
+    @Test
+    void un_login_correcto_apunta_el_ultimo_login() {
+        jdbc.sql("UPDATE auth_user SET last_login_at = NULL WHERE email = 'usuario2@pendiente.local'").update();
+
+        iniciarSesionCon("USUARIO2@Pendiente.Local");
+
+        assertThat(ultimoLoginDe("usuario2@pendiente.local")).isNotNull();
+    }
+
+    @Test
+    void un_login_rechazado_no_apunta_el_ultimo_login() {
+        insertarUsuarioInactivo("inactivo-sin-login@pendiente.local");
+
+        assertThatThrownBy(() -> iniciarSesionCon("inactivo-sin-login@pendiente.local"))
+                .hasMessageContaining("usuario_inactivo");
+
+        assertThat(ultimoLoginDe("inactivo-sin-login@pendiente.local")).isNull();
+    }
+
+    private java.sql.Timestamp ultimoLoginDe(String email) {
+        return jdbc.sql("SELECT last_login_at FROM auth_user WHERE email = :email")
+                .param("email", email)
+                .query((rs, n) -> rs.getTimestamp(1))
+                .list().getFirst();   // single() no admite un valor null
+    }
+
     private void insertarUsuarioInactivo(String email) {
         jdbc.sql(SQL_INSERTAR_INACTIVO)
                 .param("id", UUID.randomUUID().toString())
