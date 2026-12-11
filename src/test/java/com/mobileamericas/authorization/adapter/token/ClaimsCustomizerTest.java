@@ -271,6 +271,9 @@ class ClaimsCustomizerTest {
         public Optional<User> findByEmail(String email) {
             return Optional.ofNullable(porEmail.get(email));
         }
+
+        @Override
+        public void registrarLogin(String email, java.time.Instant cuando) {}
     }
 
     private static final class FakeAppRepository implements AppRepository {

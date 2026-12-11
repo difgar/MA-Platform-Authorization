@@ -404,6 +404,44 @@ public abstract class MigracionIT extends BaseIT {
     }
 
     @Test
+    void v16_asegura_el_catalogo_de_usuarios_aunque_falte() {
+        // V16 (2026-12-10): la gestion de usuarios del admin. Se borran las tres filas (y sus
+        // concesiones, si las hubiera) para simular una base donde no estan, y V16 las crea.
+        var ids = jdbc.sql("""
+                        SELECT p.id FROM auth_permission p JOIN auth_app a ON a.id = p.app_id
+                         WHERE a.name = 'admin' AND p.resource = 'usuarios'
+                           AND p.verb IN ('crear', 'leer', 'editar')
+                        """).query(String.class).list();
+        assertThat(ids).hasSize(3);
+        for (var id : ids) {
+            jdbc.sql("DELETE FROM auth_role_permission WHERE permission_id = ?").param(id).update();
+            jdbc.sql("DELETE FROM auth_permission WHERE id = ?").param(id).update();
+        }
+        assertThat(usuariosDelCatalogoDeAdmin()).isEmpty();
+
+        var script = new ResourceDatabasePopulator(new ClassPathResource("db/migration/V16__catalogo_gestion_usuarios.sql"));
+        script.execute(fuente);
+
+        assertThat(usuariosDelCatalogoDeAdmin()).containsExactlyInAnyOrder("crear", "leer", "editar");
+        var permisosAntes = contar("auth_permission");
+        var concesionesAntes = contar("auth_role_permission");
+
+        script.execute(fuente);
+
+        assertThat(contar("auth_permission")).isEqualTo(permisosAntes);
+        assertThat(contar("auth_role_permission")).isEqualTo(concesionesAntes);
+        assertThat(usuariosDelCatalogoDeAdmin()).containsExactlyInAnyOrder("crear", "leer", "editar");
+    }
+
+    private List<String> usuariosDelCatalogoDeAdmin() {
+        return jdbc.sql("""
+                        SELECT p.verb FROM auth_permission p JOIN auth_app a ON a.id = p.app_id
+                         WHERE a.name = 'admin' AND p.resource = 'usuarios'
+                           AND p.verb IN ('crear', 'leer', 'editar')
+                        """).query(String.class).list();
+    }
+
+    @Test
     void v13_es_idempotente_y_reaplicarla_no_cambia_nada() {
         var appsAntes = contar("auth_app");
         var rolesAntes = contar("auth_role");

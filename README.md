@@ -118,6 +118,33 @@ cookies): `POST /v1/auth/google`, `POST /v1/auth/refresh`, `POST /v1/auth/logout
 `/oauth2/jwks`. Tampoco hay cookies `ma_access`/`ma_refresh` ni
 `CookieBearerTokenResolver`: el token viaja en la cabecera `Authorization`.
 
+### API de administración de usuarios (`/v1/admin/**`)
+
+Desde 2026-12 el módulo Usuarios del admin da de alta personas, las activa o desactiva y les
+asigna roles por esta API (spec `docs/superpowers/specs/2026-12-10-gestion-de-usuarios-design.md`).
+
+```
+GET   /v1/admin/usuarios              usuarios:leer    todos, con sus roles {rolId, app, rol}
+GET   /v1/admin/roles                 usuarios:leer    los asignables (apps activas)
+POST  /v1/admin/usuarios              usuarios:crear   {email, nombre} → 201 + Location
+PATCH /v1/admin/usuarios/{id}         usuarios:editar  {nombre?, activo?} (merge-patch+json o json)
+PUT   /v1/admin/usuarios/{id}/roles   usuarios:editar  {rolIds:[...]} sustituye todos los roles
+```
+
+- **Cadena propia** (`AdminApiSecurityConfig`): bearer de este mismo emisor con `aud = admin`,
+  sin sesión, sin CSRF y sin `oauth2Login`. Las autoridades salen del claim `permissions`. Un
+  token de otra app (`fgf`, `trafficflow`...) no entra aunque traiga un permiso que se llame igual.
+- **El permiso no basta: además hace falta el rol `admin` de la app `admin`, comprobado en la
+  base en cada petición.** Los comodines de V2 (`*:leer` de `analyst`, `*:editar` de `support`) dan `usuarios:leer`
+  y `usuarios:editar`, y un
+  token sigue valiendo 2 h después de quitarle el rol a alguien; con la comprobación en base,
+  degradar a un admin le corta el módulo al instante (403).
+- Protecciones (409 con `codigo`): nadie se desactiva ni se quita su propio rol admin, y nunca
+  quedan cero admins activos. Errores en `application/problem+json` con `codigo` y, en 422,
+  `errors[]` con `pointer`.
+- **Sin CORS**: la UI la llama por el mismo origen, `https://admin.mobile-americas.com/authorization-api/v1/admin/...`
+  (una `routeRule` del url-map compartido manda ese prefijo a este servicio).
+
 ## Integrar una aplicación de navegador (SPA)
 
 El módulo **no** habla con `/v1/auth/...`; hace el flujo estándar:

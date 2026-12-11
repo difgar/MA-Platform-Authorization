@@ -15,6 +15,7 @@ import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.stereotype.Service;
 
 import java.io.Serializable;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.Locale;
 import java.util.Map;
@@ -104,6 +105,15 @@ public class UsuarioOidcService implements OAuth2UserService<OidcUserRequest, Oi
         // el chequeo diario (status-plataforma); el mismo criterio que el
         // rechazo: el email y nada más.
         log.info("Login correcto para '{}'", identidad);
+
+        // El último login que enseña la gestión de usuarios. Si no se puede
+        // apuntar, se deja rastro y se entra igual: no poder guardar un dato
+        // informativo no es motivo para dejar a nadie fuera.
+        try {
+            usuarios.registrarLogin(identidad, Instant.now());
+        } catch (RuntimeException e) {
+            log.warn("No se pudo apuntar el último login de '{}': {}", identidad, e.toString());
+        }
         return new UsuarioAutenticado(deGoogle, identidad);
     }
 
